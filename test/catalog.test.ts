@@ -57,15 +57,15 @@ describe("SDK catalog contract", () => {
 		await reg.catalog!.run(ctx);
 		expect(readFileSync(join(configDir, MODELS_CACHE_FILE_NAME), "utf8")).toBe(before);
 	});
-	it("does not mask rejected credentials with cached models", async () => {
+	it.each([401, 403])("does not mask discovery HTTP %s with cached models", async (status) => {
 		const { reg, ctx } = fixture();
 		mockCatalog({ data: [{ id: "test" }] });
 		await reg.catalog!.run(ctx);
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(async () => new Response("secret reflected", { status: 401 })),
+			vi.fn(async () => new Response("secret reflected", { status })),
 		);
-		await expect(reg.catalog!.run(ctx)).rejects.toThrow(/401/);
+		await expect(reg.catalog!.run(ctx)).rejects.toMatchObject({ status });
 	});
 	it("allows a genuinely empty catalog", async () => {
 		const { reg, ctx } = fixture();

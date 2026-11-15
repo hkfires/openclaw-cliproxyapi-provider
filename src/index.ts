@@ -1,5 +1,6 @@
 import type { OpenClawPluginApi, OpenClawPluginDefinition } from "openclaw/plugin-sdk/core";
 import { buildImageGenerationProvider } from "./image-generation.js";
+import { AUTH_PROBE_FAILED, CPA_AUTH_REJECTED, UPSTREAM_AUTH_FAILED, wrapInferenceAuth } from "./inference-auth.js";
 import {
 	codexModelId,
 	createDynamicModel,
@@ -38,6 +39,12 @@ export function buildProviderRegistration(
 		label: identity.providerName,
 		envVars: ["CLIPROXYAPI_API_KEY", "CPA_API_KEY"],
 		auth: [createAuthMethod(configDir, id)],
+		classifyFailoverReason(ctx) {
+			if (ctx.provider !== id) return undefined;
+			if (ctx.code === CPA_AUTH_REJECTED) return "auth";
+			if (ctx.code === UPSTREAM_AUTH_FAILED || ctx.code === AUTH_PROBE_FAILED) return "server_error";
+			return undefined;
+		},
 		catalog: {
 			order: "simple",
 			async run(ctx) {
@@ -101,7 +108,7 @@ export function buildProviderRegistration(
 			);
 		},
 		wrapStreamFn(ctx) {
-			const stream = ctx.streamFn;
+			const stream = ctx.streamFn && wrapInferenceAuth(ctx.streamFn);
 			if (!stream || !fastMode) return stream;
 			// Discovery and inference may load separate plugin instances.
 			const conn = resolveConnection(configDir);

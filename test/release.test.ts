@@ -66,7 +66,11 @@ it("injects priority through the real stream hook only for eligible models", asy
 		return {};
 	});
 	const wrap = reg.wrapStreamFn!;
-	expect(wrap({ modelId: "normal", streamFn: stream } as unknown as ProviderWrapStreamFnContext)).toBe(stream);
+	const normal = wrap({ modelId: "normal", streamFn: stream } as unknown as ProviderWrapStreamFnContext)!;
+	const normalOptions = { apiKey: "test" };
+	normal({} as Parameters<typeof normal>[0], {} as Parameters<typeof normal>[1], normalOptions);
+	expect(stream).toHaveBeenLastCalledWith({}, {}, expect.objectContaining(normalOptions));
+	expect(options.onPayload).toBeUndefined();
 	const wrapped = wrap({ modelId: "fast", streamFn: stream } as unknown as ProviderWrapStreamFnContext)!;
 	wrapped({} as Parameters<typeof wrapped>[0], {} as Parameters<typeof wrapped>[1], {
 		onPayload: () => ({ model: "fast", custom: 1 }),
