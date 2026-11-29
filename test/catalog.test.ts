@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ProviderCatalogContext } from "openclaw/plugin-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProviderRegistration } from "../src/index.js";
-import { MODELS_CACHE_FILE_NAME, saveConfigFile } from "../src/lib.js";
+import { MODELS_CACHE_FILE_NAME, MODELS_CATALOG_MAX_BYTES, saveConfigFile } from "../src/lib.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -56,6 +56,33 @@ describe("SDK catalog contract", () => {
 		);
 		await reg.catalog!.run(ctx);
 		expect(readFileSync(join(configDir, MODELS_CACHE_FILE_NAME), "utf8")).toBe(before);
+	});
+	it("cancels oversized discovery before parsing and keeps cached models", async () => {
+		const { reg, ctx, configDir } = fixture();
+		mockCatalog({ data: [{ id: "test" }] });
+		await reg.catalog!.run(ctx);
+		const cachePath = join(configDir, MODELS_CACHE_FILE_NAME);
+		const before = readFileSync(cachePath, "utf8");
+		const cancel = vi.fn();
+		const response = new Response(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new Uint8Array(MODELS_CATALOG_MAX_BYTES));
+					controller.enqueue(new Uint8Array(1));
+				},
+				cancel,
+			}),
+		);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => (url.includes("models.dev") ? Response.json({}) : response)),
+		);
+
+		const result = await reg.catalog!.run(ctx);
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(response.body?.locked).toBe(false);
+		expect(result && "provider" in result && result.provider.models[0].id).toBe("test");
+		expect(readFileSync(cachePath, "utf8")).toBe(before);
 	});
 	it.each([401, 403])("does not mask discovery HTTP %s with cached models", async (status) => {
 		const { reg, ctx } = fixture();

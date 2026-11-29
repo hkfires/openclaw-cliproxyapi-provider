@@ -5,6 +5,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { readJsonResponseWithLimit } from "./response-body.js";
 import type {
 	CliproxyConfigFile,
 	CodexClientModel,
@@ -28,6 +29,8 @@ export const CONFIG_FILE_NAME = "cliproxyapi.json";
 export const MODELS_CACHE_FILE_NAME = "cliproxyapi-models.json";
 export const CLIENT_VERSION = "openclaw";
 export const MODELS_REQUEST_TIMEOUT_MS = 60_000;
+export const MODELS_CATALOG_MAX_BYTES = 8 * 1024 * 1024;
+export const MODELS_DEV_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 export const MODELS_DEV_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 export const DEFAULT_API_DRIVER = "openai-responses";
@@ -433,7 +436,7 @@ export async function fetchCodexModels(
 		throw new ModelsHttpError(response.status, response.statusText);
 	}
 
-	const payload: unknown = await response.json();
+	const payload = await readJsonResponseWithLimit(response, MODELS_CATALOG_MAX_BYTES);
 	const obj = payload as CodexClientModelsResponse | null;
 	const rows = Array.isArray(payload) ? payload : (obj?.models ?? obj?.data);
 	if (
@@ -753,14 +756,14 @@ export async function fetchModelsDevCostMap(
 	try {
 		const response = await fetch("https://models.dev/api.json", { signal: requestSignal });
 		if (response.ok) {
-			const providers = asRecord(await response.json());
+			const providers = asRecord(await readJsonResponseWithLimit(response, MODELS_DEV_RESPONSE_MAX_BYTES));
 			if (providers && isModelsDevProviders(providers)) {
 				writeModelsDevCacheFile(cachePath, providers);
 				return buildCatalogFromProviders(providers);
 			}
 		}
 	} catch {
-		// Retain stale cache if network/JSON fails
+		// Retain stale cache if fetching, reading, or parsing the response fails.
 	} finally {
 		clearTimeout(timeoutId);
 	}

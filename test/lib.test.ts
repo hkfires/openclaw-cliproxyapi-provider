@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,9 +15,12 @@ import {
 	DEFAULT_PROVIDER_NAME,
 	extractReasoningEfforts,
 	fetchCodexModels,
+	fetchModelsDevCostMap,
 	firstNonEmpty,
 	loadConfigFile,
 	loadModelsCache,
+	MODELS_CATALOG_MAX_BYTES,
+	MODELS_DEV_RESPONSE_MAX_BYTES,
 	matchModelCost,
 	parseBooleanSetting,
 	resolveApiDriver,
@@ -503,19 +506,21 @@ describe("createDynamicModel", () => {
 });
 
 describe("fetchCodexModels", () => {
-	it("returns models on 200 JSON array", async () => {
-		const mockResponse = [{ id: "model-1", name: "Model 1" }];
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockResolvedValue({
-				ok: true,
-				status: 200,
-				json: async () => mockResponse,
+	it("accepts a chunked UTF-8 JSON array exactly at the size limit", async () => {
+		const models = [{ id: "model-1", name: "模型" }];
+		const json = new TextEncoder().encode(`\uFEFF${JSON.stringify(models)}`);
+		const response = new Response(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(json);
+					controller.enqueue(new Uint8Array(MODELS_CATALOG_MAX_BYTES - json.byteLength).fill(0x20));
+					controller.close();
+				},
 			}),
 		);
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
 
-		const result = await fetchCodexModels("http://localhost:8317/v1/models");
-		expect(result).toEqual(mockResponse);
+		await expect(fetchCodexModels("http://localhost:8317/v1/models")).resolves.toEqual(models);
 	});
 
 	it("handles 401 error with ModelsHttpError", async () => {
@@ -532,5 +537,43 @@ describe("fetchCodexModels", () => {
 		await expect(fetchCodexModels("http://localhost:8317/v1/models")).rejects.toThrow(
 			/models request failed: 401 Unauthorized/,
 		);
+	});
+});
+
+describe("fetchModelsDevCostMap", () => {
+	const providers = { openai: { models: { "sample-model": { cost: { input: 1, output: 2 } } } } };
+	const cost = { ...ZERO_COST, input: 1, output: 2 };
+
+	it("stores valid pricing and returns its costs", async () => {
+		const dir = tempTestDir();
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(providers)));
+		const catalog = await fetchModelsDevCostMap(dir);
+		expect(matchModelCost("sample-model", catalog)).toEqual(cost);
+		expect(JSON.parse(readFileSync(join(dir, "models-dev-cache.json"), "utf8"))).toMatchObject({ providers });
+	});
+	it.each([true, false])("cancels oversized pricing without writing cache (cached: %s)", async (cached) => {
+		const dir = tempTestDir();
+		const cachePath = join(dir, "models-dev-cache.json");
+		const before = JSON.stringify({ timestamp: 0, providers });
+		if (cached) writeFileSync(cachePath, before, "utf8");
+		const cancel = vi.fn();
+		const response = new Response(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new Uint8Array(MODELS_DEV_RESPONSE_MAX_BYTES));
+					controller.enqueue(new Uint8Array(1));
+				},
+				cancel,
+			}),
+			{ headers: { "Content-Length": "1" } },
+		);
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+		const catalog = await fetchModelsDevCostMap(dir);
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(response.body?.locked).toBe(false);
+		expect(matchModelCost("sample-model", catalog)).toEqual(cached ? cost : ZERO_COST);
+		if (cached) expect(readFileSync(cachePath, "utf8")).toBe(before);
+		else expect(existsSync(cachePath)).toBe(false);
 	});
 });
