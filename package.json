@@ -1,6 +1,6 @@
 {
 	"name": "openclaw-cliproxyapi-provider",
-	"version": "0.1.8",
+	"version": "0.1.9",
 	"description": "OpenClaw provider plugin for CLIProxyAPI with automatic model discovery, image generation, and models.dev pricing",
 	"type": "module",
 	"main": "dist/index.js",
