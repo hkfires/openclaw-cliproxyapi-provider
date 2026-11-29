@@ -287,15 +287,50 @@ it("rejects oversized reference images before network activity", async () => {
 	expect(fetchGuard).not.toHaveBeenCalled();
 });
 
-it("bounds response size before parsing image JSON", async () => {
+it("cancels oversized chunked JSON responses before parsing", async () => {
 	const { provider, req } = fixture();
+	const cancel = vi.fn();
+	const response = new Response(
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				const chunk = new Uint8Array(IMAGE_MAX_BYTES);
+				controller.enqueue(chunk);
+				controller.enqueue(chunk);
+			},
+			cancel,
+		}),
+	);
+	fetchGuard.mockResolvedValueOnce({ response, release, finalUrl: "https://cpa.example" });
+	await expect(provider.generateImage(req)).rejects.toThrow("Content too large:");
+	expect(cancel).toHaveBeenCalledOnce();
+	expect(response.body?.locked).toBe(false);
+	expect(release).toHaveBeenCalledOnce();
+});
+
+it("cancels image downloads exceeding the byte limit even with a smaller Content-Length", async () => {
+	const { provider, req } = fixture();
+	const url = "https://cdn.example/image.png";
+	const cancel = vi.fn();
+	const response = new Response(
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array(IMAGE_MAX_BYTES));
+				controller.enqueue(new Uint8Array(1));
+			},
+			cancel,
+		}),
+		{ headers: { "Content-Length": "1" } },
+	);
 	fetchGuard.mockResolvedValueOnce({
-		response: new Response(new Uint8Array(IMAGE_MAX_BYTES * 2)),
+		response: Response.json({ data: [{ url }] }),
 		release,
 		finalUrl: "https://cpa.example",
 	});
-	await expect(provider.generateImage(req)).rejects.toBeInstanceOf(Error);
-	expect(release).toHaveBeenCalledOnce();
+	fetchGuard.mockResolvedValueOnce({ response, release, finalUrl: url });
+	await expect(provider.generateImage(req)).rejects.toThrow("Content too large:");
+	expect(cancel).toHaveBeenCalledOnce();
+	expect(response.body?.locked).toBe(false);
+	expect(release).toHaveBeenCalledTimes(2);
 });
 
 it("propagates network failures without retrying paid generation", async () => {

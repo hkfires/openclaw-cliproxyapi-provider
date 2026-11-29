@@ -1,6 +1,5 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 import { detectMime, extensionForMime } from "openclaw/plugin-sdk/media-mime";
-import { readResponseWithLimit } from "openclaw/plugin-sdk/media-runtime";
 import { isProviderApiKeyConfigured } from "openclaw/plugin-sdk/provider-auth";
 import { fetchWithSsrFGuard, type SsrFPolicy } from "openclaw/plugin-sdk/ssrf-runtime";
 import { resolveConnection } from "./lib.js";
@@ -21,6 +20,28 @@ export class ImageGenerationError extends Error {
 	) {
 		super(message);
 		this.name = "ImageGenerationError";
+	}
+}
+
+async function readResponseWithLimit(response: Response, maxBytes: number): Promise<Buffer> {
+	if (!response.body) return Buffer.alloc(0);
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) return Buffer.concat(chunks, size);
+			if (!value.byteLength) continue;
+			size += value.byteLength;
+			if (size > maxBytes) {
+				void reader.cancel().catch(() => {});
+				throw new Error(`Content too large: ${size} bytes (limit: ${maxBytes} bytes)`);
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
 	}
 }
 

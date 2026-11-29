@@ -105,6 +105,7 @@ try {
   await run('config', 'validate');
   const inspection = JSON.parse(await run('plugins', 'inspect', 'cliproxyapi', '--runtime', '--json'));
   assert.deepEqual(inspection.plugin.imageGenerationProviderIds, ['cliproxyapi']);
+  assert.ok(!(inspection.compatibility ?? []).some(notice => notice.apis?.some(api => api.id === 'openclaw/plugin-sdk/media-runtime')), 'image generation must not rely on the deprecated media-runtime facade');
   // No API-key environment variable or plugin-file key: use the persisted auth profile.
   {
     const output = join(state, 'cliproxyapi.png');
